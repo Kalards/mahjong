@@ -38,3 +38,8 @@ func GetCardsStep(showTiles []int) int {
 	}
 	return cardsStep
 }
+
+// GetTilesStep 是对历史 API 的兼容别名
+func GetTilesStep(showTiles []int) int {
+	return GetCardsStep(showTiles)
+}
