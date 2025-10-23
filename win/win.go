@@ -1,53 +1,101 @@
 package win
 
 import (
-	"sort"
-
 	"github.com/fwhappy/mahjong/card"
-	"github.com/fwhappy/util"
 )
+
+const tileTypeCount = card.MAHJONG_FLOWER4 + 1
 
 // CanWin 判断当前牌型是否是胡牌牌型(7对或4A+2B)
 // 需要根据手牌和明牌去判断是否胡牌
 func CanWin(handCards, showCards []int) bool {
-	var sortedCards = util.SliceCopy(handCards)
-	// 升序排列
-	sort.Ints(sortedCards)
-	// 找到所有的对
-	var pos = FindPairPos(sortedCards)
-	// 找不到对，无法胡牌
-	if len(pos) == 0 {
+	if len(handCards) == 0 {
 		return false
 	}
 
-	// 7对(目前版本只有手中为7个对才可以胡)
-	if len(pos) == 7 {
-		return true
-	}
-
-	// 地龙
-	// 手牌有5对;明牌3张;明牌三张相同;且手牌的孤张与明牌相同
-	if len(pos) == 5 &&
-		len(showCards) == 3 &&
-		showCards[0] == showCards[1] && showCards[0] == showCards[2] &&
-		util.IntInSlice(showCards[0], handCards) {
-		return true
-	}
-
-	// 遍历所有对，因为胡必须有对
-	var lastPairTile int // 上次做为对的牌
-	for _, v := range pos {
-		// 避免有4张同样手牌时，多判断一次
-		if sortedCards[v] == lastPairTile {
+	counts := make([]int, tileTypeCount)
+	uniqueTiles := make([]int, 0, len(handCards))
+	for _, tile := range handCards {
+		if tile < 0 || tile >= tileTypeCount {
 			continue
-		} else {
-			lastPairTile = sortedCards[v]
 		}
-		cards := RemovePair(sortedCards, v)
-		if IsAllSequenceOrTriplet(cards) {
+		if counts[tile] == 0 {
+			uniqueTiles = append(uniqueTiles, tile)
+		}
+		counts[tile]++
+	}
+
+	pairTiles := make([]int, 0, len(uniqueTiles))
+	pairCount := 0
+	for _, tile := range uniqueTiles {
+		cnt := counts[tile]
+		pairCount += cnt / 2
+		if cnt >= 2 {
+			pairTiles = append(pairTiles, tile)
+		}
+	}
+	if pairCount == 0 {
+		return false
+	}
+
+	if pairCount == 7 {
+		return true
+	}
+
+	if pairCount == 5 &&
+		len(showCards) == 3 &&
+		showCards[0] == showCards[1] && showCards[0] == showCards[2] {
+		tile := showCards[0]
+		if tile >= 0 && tile < tileTypeCount && counts[tile] > 0 {
 			return true
 		}
 	}
+
+	for _, tile := range pairTiles {
+		counts[tile] -= 2
+		if canFormAllMelds(counts, 0) {
+			counts[tile] += 2
+			return true
+		}
+		counts[tile] += 2
+	}
+
+	return false
+}
+
+func canFormAllMelds(counts []int, start int) bool {
+	for start < len(counts) && counts[start] == 0 {
+		start++
+	}
+	if start >= len(counts) {
+		return true
+	}
+
+	if counts[start] >= 3 {
+		counts[start] -= 3
+		if canFormAllMelds(counts, start) {
+			counts[start] += 3
+			return true
+		}
+		counts[start] += 3
+	}
+
+	if card.IsSuit(start) && start+2 < len(counts) &&
+		counts[start+1] > 0 && counts[start+2] > 0 {
+		counts[start]--
+		counts[start+1]--
+		counts[start+2]--
+		if canFormAllMelds(counts, start) {
+			counts[start]++
+			counts[start+1]++
+			counts[start+2]++
+			return true
+		}
+		counts[start]++
+		counts[start+1]++
+		counts[start+2]++
+	}
+
 	return false
 }
 
@@ -91,9 +139,12 @@ func IsAllSequenceOrTriplet(sortedCards []int) bool {
 
 // FindAndRemoveTriplet 从已排序的[]int中移除排头的刻子
 func FindAndRemoveTriplet(sortedCards *[]int) bool {
-	var v = *sortedCards
+	v := *sortedCards
+	if len(v) < 3 {
+		return false
+	}
 	if IsTriplet(v[0], v[1], v[2]) {
-		*sortedCards = append([]int{}, v[3:]...)
+		*sortedCards = v[3:]
 		return true
 	}
 	return false
@@ -101,23 +152,41 @@ func FindAndRemoveTriplet(sortedCards *[]int) bool {
 
 // FindAndRemoveSequence 从已排序的[]int中移除排头的顺子
 func FindAndRemoveSequence(sortedCards *[]int) bool {
-	var v = *sortedCards
-	var tmp = make([]int, 0)
+	v := *sortedCards
+	if len(v) < 3 {
+		return false
+	}
+
+	first := v[0]
+	if !card.IsSuit(first) {
+		return false
+	}
+
+	idx1, idx2 := -1, -1
 	for i := 1; i < len(v); i++ {
-		switch {
-		case v[i] == v[i-1]:
-			tmp = append(tmp, v[i])
-		case v[i] == v[i-1]+1:
-			if v[i]-v[0] == 2 {
-				tmp = append(tmp, v[i+1:]...)
-				*sortedCards = tmp
-				return true
+		switch v[i] {
+		case first + 1:
+			if idx1 == -1 {
+				idx1 = i
 			}
-		default:
-			return false
+		case first + 2:
+			if idx2 == -1 {
+				idx2 = i
+			}
+		}
+		if idx1 != -1 && idx2 != -1 {
+			break
 		}
 	}
-	return false
+	if idx1 == -1 || idx2 == -1 {
+		return false
+	}
+
+	v = append(v[:idx2], v[idx2+1:]...)
+	v = append(v[:idx1], v[idx1+1:]...)
+	v = v[1:]
+	*sortedCards = v
+	return true
 }
 
 // IsSequence 是否顺子
